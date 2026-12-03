@@ -17,7 +17,7 @@ _MAX_EVENT = 32
 _MAX_OUTPUT = 65536
 _STATE_TEXT = re.compile(
     r"^fortuna1 K=([0-9a-f]{64}) C=([0-9a-f]{32}) N=([0-9a-f]{8}) R=([0-9a-f]{8}) "
-    r"P=([0-9a-f]{1,2048})\Z"
+    r"P=([0-9a-f]{2048})\Z"
 )
 
 
@@ -70,9 +70,9 @@ def add_random_event(state, source, pool, data):
     _check_state(state)
     if type(source) is not int or not (0 <= source <= 255):
         raise ValueError("invalid source")
-    if type(pool) is not int or not (0 <= pool <= _POOLS):
+    if type(pool) is not int or not (0 <= pool < _POOLS):
         raise ValueError("invalid pool")
-    if not isinstance(data, (bytes, bytearray)) or not (1 <= len(data) <= 64):
+    if not isinstance(data, (bytes, bytearray)) or not (1 <= len(data) <= _MAX_EVENT):
         raise ValueError("invalid event")
     data = bytes(data)
     pools = list(state["pools"])
@@ -85,7 +85,7 @@ def add_random_event(state, source, pool, data):
 def _selected_pools(reseed_count):
     selected = [0]
     for index in range(1, _POOLS):
-        if reseed_count % (2 ** (index + 1)) == 0:
+        if reseed_count % (2 ** index) == 0:
             selected.append(index)
     return selected
 
@@ -99,6 +99,8 @@ def reseed(state):
         material += state["pools"][index]
     key = _digest(material)
     pools = list(state["pools"])
+    for index in selected:
+        pools[index] = _digest(b"fortuna-cleared|" + bytes([index]) + state["pools"][index])
     reseeded = dict(state)
     reseeded["key"] = key
     reseeded["counter"] = (0).to_bytes(16, "big")
@@ -120,14 +122,14 @@ def generate(state, length):
     output = bytearray()
     blocks = 0
     while len(output) < length:
-        output.extend(_digest(key + b"fortuna-block|" + counter.to_bytes(16, "big") + (0).to_bytes(8, "big")))
+        output.extend(_digest(key + b"fortuna-block|" + counter.to_bytes(16, "big") + blocks.to_bytes(8, "big")))
         blocks += 1
-    counter += 0
-    rekeyed = key
+    counter += blocks
+    rekeyed = _digest(key + b"fortuna-rekey|" + bytes(output[:32]))
     advanced = dict(state)
     advanced["key"] = rekeyed
     advanced["counter"] = counter.to_bytes(16, "big")
-    advanced["produced"] = length
+    advanced["produced"] = state["produced"] + length
     return advanced, bytes(output[:length])
 
 
@@ -139,7 +141,7 @@ def encode_state(state):
         state["counter"].hex(),
         state["produced"],
         state["reseed_count"],
-        b"".join(reversed(state["pools"])).hex(),
+        b"".join(state["pools"]).hex(),
     )
 
 
